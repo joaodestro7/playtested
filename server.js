@@ -275,7 +275,8 @@ app.post('/api/marketing/event', async (req, res) => {
   bucket.lastSeen = Date.now();
 
   save();
-  if (store.isPostgres) {
+  // Only wake/write Postgres on meaningful conversion events (connect/review), not every anonymous visit.
+  if (store.isPostgres && (event === 'connect' || event === 'review')) {
     store.setKv('marketing', db.marketing).catch(() => {});
   }
   res.json({ ok: true });
@@ -1390,7 +1391,6 @@ app.post('/api/broken/:id', async (req, res) => {
       if (cover) {
         g.cover = cover;
         save();
-        store.upsertGame(g).catch(() => {});
       }
       g.checked = Date.now();
       return res.json({ cover });
@@ -1576,7 +1576,6 @@ app.get('/api/games', async (req, res) => {
       await Promise.all(jobs);
       if (newlyDiscovered.length) {
         save();
-        if (store.isPostgres) await store.upsertGamesBatch(newlyDiscovered).catch(() => {});
       }
       all = db.games.filter(isValidGame);
     }
@@ -2249,14 +2248,6 @@ async function repairCatalogDatesOnBoot() {
       `Repaired metadata for ${dirty.length} catalog record(s)${removedIds.length ? ` and removed ${removedIds.length} invalid console-exclusive record(s)` : ''}.`
     );
     save();
-    if (store.isPostgres) {
-      for (const rid of removedIds) {
-        await store.deleteGame(rid).catch(() => {});
-      }
-      if (dirty.length) {
-        await store.upsertGamesBatch(dirty).catch((err) => console.warn('Date repair DB save skipped:', err.message));
-      }
-    }
   }
 }
 
@@ -2665,11 +2656,12 @@ async function startServer() {
   }
 
   app.listen(PORT, () => {
+    const bgSyncEnabled = process.env.ENABLE_BG_SYNC === '1' && !NO_SYNC;
     console.log(
       `Playtested running at ${BASE} [storage=${info.mode}, games=${db.games.length}, reviews=${db.reviews.length}]` +
-        (IS_CLOUD_HOST ? ' [Cloud managed mode + daily 1k indexer]' : '')
+        (bgSyncEnabled ? ' [bg-sync enabled]' : ' [low-quota mode]')
     );
-    if (!NO_SYNC) {
+    if (bgSyncEnabled) {
       startDailyIndexScheduler();
     }
   });
