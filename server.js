@@ -89,9 +89,10 @@ const BASE = (process.env.BASE_URL || `http://localhost:${PORT}`).replace(/\/+$/
 const MIN_HOURS = Number(process.env.MIN_HOURS) || 2;
 const DAILY_INDEX_LIMIT = Number(process.env.DAILY_INDEX_LIMIT) || 1000;
 const NO_SYNC = process.env.NO_SYNC === '1';
+const INDEX_ONCE = process.env.INDEX_ONCE === '1';
 
 const DB_FILE = path.join(__dirname, 'db.json');
-const store = new PlaytestedStore({ dbFile: DB_FILE, databaseUrl: DATABASE_URL });
+const store = new PlaytestedStore({ dbFile: DB_FILE, databaseUrl: INDEX_ONCE ? '' : DATABASE_URL });
 const db = {
   games: [],
   reviews: [],
@@ -2653,6 +2654,19 @@ async function startServer() {
     console.log(
       `Catalog normalized: ${deduped.mergedCount} duplicate(s) merged, ${enrichedCount} multi-platform record(s) enriched.`
     );
+  }
+
+  if (INDEX_ONCE) {
+    const beforeCount = db.games.length;
+    const summary = await runDailyIndexBatch(DAILY_INDEX_LIMIT);
+    // Keep committed db.json strictly catalog-only (reviews/marketing live in Postgres)
+    db.reviews = [];
+    db.marketing = {};
+    store.saveLocalSync(db);
+    console.log(
+      `[index-once] Complete: ${beforeCount} -> ${db.games.length} games (+${summary?.addedThisRun || 0}, mode=${summary?.mode || 'backfill'}).`
+    );
+    process.exit(0);
   }
 
   app.listen(PORT, () => {
